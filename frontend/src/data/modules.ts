@@ -6,12 +6,13 @@ export const MODULES: ModuleMeta[] = [
     key: "mission",
     name: "任务登记",
     entity: "任务",
-    desc: "队员在任务登记中核对任务编号与报警时间，由负责人执行任务确认。",
+    desc: "队员在任务登记中核对任务编号与报警时间，由负责人执行任务确认。任务撤回后，关联转运的迟到签收会转待重核。",
     fields: ["任务编号", "报警时间", "事故类型", "事发地点", "负责人", "附注"],
     statuses: ["草稿", "待确认", "已确认", "已撤回"],
     actions: ["任务确认", "提交确认", "撤回记录"],
     hold: null,
     actionTargets: {"任务确认": "已确认", "提交确认": "待确认", "撤回记录": "已撤回"},
+    uniqueField: "任务编号",
     metrics: ["任务总数", "待确认任务", "已确认任务"],
   },
   {
@@ -24,6 +25,7 @@ export const MODULES: ModuleMeta[] = [
     actions: ["班组确认", "提交确认", "撤回记录"],
     hold: null,
     actionTargets: {"班组确认": "已确认", "提交确认": "待确认", "撤回记录": "已撤回"},
+    uniqueField: "班组编号",
     metrics: ["班组总数", "待确认班组", "已确认班组"],
   },
   {
@@ -36,6 +38,7 @@ export const MODULES: ModuleMeta[] = [
     actions: ["伤员确认", "提交确认", "撤回记录"],
     hold: null,
     actionTargets: {"伤员确认": "已确认", "提交确认": "待确认", "撤回记录": "已撤回"},
+    uniqueField: "伤员编号",
     metrics: ["伤员总数", "待确认伤员", "已确认伤员"],
   },
   {
@@ -48,6 +51,7 @@ export const MODULES: ModuleMeta[] = [
     actions: ["消耗确认", "提交确认", "撤回记录"],
     hold: null,
     actionTargets: {"消耗确认": "已确认", "提交确认": "待确认", "撤回记录": "已撤回"},
+    uniqueField: "消耗编号",
     metrics: ["消耗总数", "待确认消耗", "已确认消耗"],
   },
   {
@@ -60,6 +64,7 @@ export const MODULES: ModuleMeta[] = [
     actions: ["检伤确认", "提交确认", "撤回记录"],
     hold: null,
     actionTargets: {"检伤确认": "已确认", "提交确认": "待确认", "撤回记录": "已撤回"},
+    uniqueField: "检伤编号",
     metrics: ["检伤总数", "待确认检伤", "已确认检伤"],
   },
   {
@@ -72,6 +77,7 @@ export const MODULES: ModuleMeta[] = [
     actions: ["区域确认", "提交确认", "撤回记录"],
     hold: null,
     actionTargets: {"区域确认": "已确认", "提交确认": "待确认", "撤回记录": "已撤回"},
+    uniqueField: "区域编号",
     metrics: ["区域总数", "待确认区域", "已确认区域"],
   },
   {
@@ -84,19 +90,30 @@ export const MODULES: ModuleMeta[] = [
     actions: ["体征确认", "提交确认", "撤回记录"],
     hold: null,
     actionTargets: {"体征确认": "已确认", "提交确认": "待确认", "撤回记录": "已撤回"},
+    uniqueField: "体征编号",
     metrics: ["体征总数", "待确认体征", "已确认体征"],
   },
   {
     key: "transport",
     name: "转运记录",
     entity: "转运",
-    desc: "队员在转运记录中核对转运编号与伤员编号，由负责人执行转运确认。",
-    fields: ["转运编号", "伤员编号", "目的地院", "到达时间", "负责人", "附注"],
-    statuses: ["草稿", "待确认", "已确认", "已撤回"],
-    actions: ["转运确认", "提交确认", "撤回记录"],
+    desc: "队员在转运记录中核对转运编号与伤员编号，并按任务来源完成受理、在途交接和目的地院签收；来源任务撤回后签收转待重核。",
+    // 「任务来源编号」用于回溯转运的任务来源；老记录没有该字段时按历史签收兼容处理。
+    fields: ["转运编号", "任务来源编号", "伤员编号", "目的地院", "到达时间", "负责人", "附注"],
+    // 已确认 是历史版本的“已签收”终态，保留在状态列里，老数据继续按已签收展示。
+    statuses: ["草稿", "待确认", "已受理", "在途", "已签收", "已确认", "待重核", "已撤回"],
+    actions: ["提交确认", "转运受理", "在途交接", "签收确认", "撤回记录", "重新核验"],
     hold: null,
-    actionTargets: {"转运确认": "已确认", "提交确认": "待确认", "撤回记录": "已撤回"},
-    metrics: ["转运总数", "待确认转运", "已确认转运"],
+    actionTargets: {
+      "提交确认": "待确认",
+      "转运受理": "已受理",
+      "在途交接": "在途",
+      "签收确认": "已签收",
+      "撤回记录": "已撤回",
+      "重新核验": "在途",
+    },
+    uniqueField: "转运编号",
+    metrics: ["转运总数", "待受理转运", "已签收转运"],
   },
   {
     key: "hazard",
@@ -108,6 +125,7 @@ export const MODULES: ModuleMeta[] = [
     actions: ["危险确认", "提交确认", "撤回记录"],
     hold: null,
     actionTargets: {"危险确认": "已确认", "提交确认": "待确认", "撤回记录": "已撤回"},
+    uniqueField: "危险编号",
     metrics: ["危险总数", "待确认危险", "已确认危险"],
   },
   {
@@ -120,6 +138,7 @@ export const MODULES: ModuleMeta[] = [
     actions: ["总结确认", "提交确认", "撤回记录"],
     hold: null,
     actionTargets: {"总结确认": "已确认", "提交确认": "待确认", "撤回记录": "已撤回"},
+    uniqueField: "总结编号",
     metrics: ["总结总数", "待确认总结", "已确认总结"],
   },
   {
@@ -132,6 +151,7 @@ export const MODULES: ModuleMeta[] = [
     actions: ["通讯确认", "提交确认", "撤回记录"],
     hold: null,
     actionTargets: {"通讯确认": "已确认", "提交确认": "待确认", "撤回记录": "已撤回"},
+    uniqueField: "通讯编号",
     metrics: ["通讯总数", "待确认通讯", "已确认通讯"],
   },
   {
@@ -156,6 +176,7 @@ export const MODULES: ModuleMeta[] = [
     actions: ["演练确认", "提交确认", "撤回记录"],
     hold: null,
     actionTargets: {"演练确认": "已确认", "提交确认": "待确认", "撤回记录": "已撤回"},
+    uniqueField: "演练编号",
     metrics: ["演练总数", "待确认演练", "已确认演练"],
   },
   {
@@ -168,6 +189,7 @@ export const MODULES: ModuleMeta[] = [
     actions: ["车辆确认", "提交确认", "撤回记录"],
     hold: null,
     actionTargets: {"车辆确认": "已确认", "提交确认": "待确认", "撤回记录": "已撤回"},
+    uniqueField: "车辆编号",
     metrics: ["车辆总数", "待确认车辆", "已确认车辆"],
   },
   {
@@ -180,6 +202,7 @@ export const MODULES: ModuleMeta[] = [
     actions: ["物料确认", "提交确认", "撤回记录"],
     hold: null,
     actionTargets: {"物料确认": "已确认", "提交确认": "待确认", "撤回记录": "已撤回"},
+    uniqueField: "包体编号",
     metrics: ["急救包总数", "待确认物料", "已确认物料"],
   },
   {
@@ -192,6 +215,7 @@ export const MODULES: ModuleMeta[] = [
     actions: ["氧气确认", "提交确认", "撤回记录"],
     hold: null,
     actionTargets: {"氧气确认": "已确认", "提交确认": "待确认", "撤回记录": "已撤回"},
+    uniqueField: "瓶体编号",
     metrics: ["氧气总数", "待确认氧气", "已确认氧气"],
   },
   {
@@ -204,6 +228,7 @@ export const MODULES: ModuleMeta[] = [
     actions: ["定位确认", "提交确认", "撤回记录"],
     hold: null,
     actionTargets: {"定位确认": "已确认", "提交确认": "待确认", "撤回记录": "已撤回"},
+    uniqueField: "定位编号",
     metrics: ["定位总数", "待确认定位", "已确认定位"],
   },
   {
@@ -216,6 +241,7 @@ export const MODULES: ModuleMeta[] = [
     actions: ["水源确认", "提交确认", "撤回记录"],
     hold: null,
     actionTargets: {"水源确认": "已确认", "提交确认": "待确认", "撤回记录": "已撤回"},
+    uniqueField: "水源编号",
     metrics: ["水源总数", "待确认水源", "已确认水源"],
   },
   {
@@ -228,6 +254,7 @@ export const MODULES: ModuleMeta[] = [
     actions: ["障碍确认", "提交确认", "撤回记录"],
     hold: null,
     actionTargets: {"障碍确认": "已确认", "提交确认": "待确认", "撤回记录": "已撤回"},
+    uniqueField: "障碍编号",
     metrics: ["障碍总数", "待确认障碍", "已确认障碍"],
   },
   {
@@ -240,6 +267,7 @@ export const MODULES: ModuleMeta[] = [
     actions: ["简报确认", "提交确认", "撤回记录"],
     hold: null,
     actionTargets: {"简报确认": "已确认", "提交确认": "待确认", "撤回记录": "已撤回"},
+    uniqueField: "简报编号",
     metrics: ["简报总数", "待确认简报", "已确认简报"],
   },
 ]

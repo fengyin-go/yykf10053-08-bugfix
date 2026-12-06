@@ -15,6 +15,14 @@
       </div>
     </header>
 
+    <div v-if="!online" class="offline-banner" data-testid="offline-banner">
+      当前离线：登记与动作先存本机待发队列（{{ queueSize }} 笔），恢复网络后自动重试，重复提交只生效一次。
+    </div>
+    <div v-else-if="queueSize > 0" class="offline-banner pending" data-testid="queue-banner">
+      本机待发队列还有 {{ queueSize }} 笔，
+      <button class="link" type="button" data-testid="flush-queue" @click="flushQueue">立即重试</button>
+    </div>
+
     <div class="stat-row">
       <article v-for="item in stats" :key="item.label" class="stat-card">
         <span class="stat-label">{{ item.label }}</span>
@@ -41,14 +49,29 @@
       <thead>
         <tr>
           <th v-for="column in meta.fields" :key="column">{{ column }}</th>
+          <th v-if="meta.key === 'transport'">来源核对</th>
           <th>当前状态</th>
           <th>可执行动作</th>
         </tr>
       </thead>
       <tbody>
-        <tr v-for="row in rows" :key="String(row.id)" :data-testid="`row-${row.id}`" :data-status="String(row.status)">
+        <tr
+          v-for="row in rows"
+          :key="String(row.id)"
+          :data-testid="`row-${row.id}`"
+          :data-status="String(row.status)"
+          :class="{ 'row-abnormal': row.abnormal }"
+        >
           <td v-for="column in meta.fields" :key="column">{{ row[column] ?? '—' }}</td>
-          <td>{{ row.status }}</td>
+          <td v-if="meta.key === 'transport'">
+            <div class="source-cell" :data-testid="`source-${row.id}`">{{ sourceText(row) }}</div>
+          </td>
+          <td>
+            {{ row.status }}
+            <span v-if="lastTraceReason(row)" class="trace-reason" :data-testid="`reason-${row.id}`">
+              （{{ lastTraceReason(row) }}）
+            </span>
+          </td>
           <td class="row-actions">
             <button
               v-for="action in meta.actions"
@@ -56,6 +79,7 @@
               class="link"
               type="button"
               :data-testid="`action-${row.id}-${action}`"
+              :disabled="isActionDisabled(row, action)"
               @click="runAction(action, row)"
             >
               {{ action }}
@@ -63,7 +87,7 @@
           </td>
         </tr>
         <tr v-if="!rows.length">
-          <td :colspan="meta.fields.length + 2" class="empty-state">
+          <td :colspan="tableColspan" class="empty-state">
             暂无{{ meta.name }}数据，可先登记{{ meta.entity }}
           </td>
         </tr>
@@ -88,47 +112,105 @@
 
     <footer class="page-foot">
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
-      <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
+      <span v-if="infoMessage" class="info-text" data-testid="info-message">{{ infoMessage }}</span>
+      <span v-if="errorMessage" class="error-text" data-testid="error-message">{{ errorMessage }}</span>
     </footer>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 
 import {
   createEntry,
   downloadEntries,
+  flushOfflineQueue,
   listEntries,
   moduleMeta,
+  offlineQueueSize,
   runAction as applyAction,
+  transportSourceView,
+  transportSignoffVerdict,
 } from '@/api/local-service'
+import { subscribeStore } from '@/data/local-store'
 import type { EntryRow } from '@/data/types'
+import * as transportDomain from '@/domain/transport'
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
 const rows = ref<EntryRow[]>([])
 const total = ref(0)
 const errorMessage = ref('')
+const infoMessage = ref('')
 const filters = ref<Record<string, string>>({})
 const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
-const stats = computed(() => [
-  { label: meta.metrics[0], value: total.value },
-  { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
-  {
-    label: meta.metrics[2],
-    value: rows.value.filter((row) => row.status === (meta.statuses.includes('已确认') ? '已确认' : meta.statuses[meta.statuses.length - 1])).length,
-  },
-])
+const online = ref(typeof navigator === 'undefined' ? true : navigator.onLine)
+const queueSize = ref(offlineQueueSize())
+
+const tableColspan = computed(() => meta.fields.length + (meta.key === 'transport' ? 1 : 0) + 2)
+
+const stats = computed(() => {
+  if (meta.key === 'transport') {
+    return [
+      { label: meta.metrics[0], value: total.value },
+      // 待受理：所有仍在待办（非终态）的转运，含待重核。
+      { label: meta.metrics[1], value: rows.value.filter((row) => row.pending).length },
+      {
+        label: meta.metrics[2],
+        value: rows.value.filter((row) => transportDomain.isSignedOff(row)).length,
+      },
+    ]
+  }
+  return [
+    { label: meta.metrics[0], value: total.value },
+    { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
+    {
+      label: meta.metrics[2],
+      value: rows.value.filter((row) => row.status === (meta.statuses.includes('已确认') ? '已确认' : meta.statuses[meta.statuses.length - 1])).length,
+    },
+  ]
+})
+
 const statusSummary = computed(() =>
   meta.statuses.map((status) => ({
     status,
     count: rows.value.filter((row) => String(row.status) === status).length,
   })),
 )
+
+function isActionDisabled(row: EntryRow, action: string): boolean {
+  if (meta.key !== 'transport') return false
+  return !transportDomain.actionAllowed(action, row)
+}
+
+function sourceText(row: EntryRow): string {
+  const view = transportSourceView(Number(row.id))
+  if (!('transportId' in view)) return '来源核对不可用'
+  const parts: string[] = []
+  if (!view.hasSource) {
+    parts.push('历史单据（无任务来源）')
+  } else if (!view.sourceStatus) {
+    parts.push(`来源 ${view.sourceNumber} 未找到`)
+  } else {
+    parts.push(`来源 ${view.sourceNumber}（${view.sourceStatus}${view.sourceWithdrawn ? '，已撤回' : ''}）`)
+  }
+  parts.push(view.hasHandoff ? '交接：有' : '交接：无')
+  parts.push(view.signedOff ? '签收：已完成' : '签收：未完成')
+  const verdict = transportSignoffVerdict(Number(row.id))
+  if ('canSignoff' in verdict && !verdict.canSignoff) {
+    parts.push(`核对：${verdict.reason}`)
+  }
+  return parts.join('；')
+}
+
+function lastTraceReason(row: EntryRow): string {
+  const traces = Array.isArray(row.history) ? row.history : []
+  const last = traces[traces.length - 1]
+  return last?.reason ?? ''
+}
 
 function resetFilters() {
   filters.value = {}
@@ -147,16 +229,20 @@ async function exportRows() {
 function openCreate() {
   createValues.value = Object.fromEntries(meta.fields.map((field) => [field, '']))
   errorMessage.value = ''
+  infoMessage.value = ''
   showCreate.value = true
 }
 
 async function submitCreate() {
   creating.value = true
   errorMessage.value = ''
+  infoMessage.value = ''
   try {
     const result = await createEntry(meta.key, createValues.value)
     if (!result.ok) throw new Error(result.message)
+    infoMessage.value = result.message
     showCreate.value = false
+    queueSize.value = offlineQueueSize()
     await reload()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '登记失败'
@@ -165,15 +251,51 @@ async function submitCreate() {
   }
 }
 
+function askReason(action: string): string {
+  if (action !== '撤回记录') return ''
+  if (typeof window !== 'undefined' && typeof window.prompt === 'function') {
+    const input = window.prompt('请填写撤回事由（可留空，留痕仍会保留原受理号与签收事实）')
+    return (input ?? '').trim()
+  }
+  return ''
+}
+
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
+  infoMessage.value = ''
   try {
-    const result = await applyAction(meta.key, Number(row.id), action)
-    if (!result.ok) throw new Error(result.message)
+    const reason = askReason(action)
+    const result = await applyAction(meta.key, Number(row.id), action, { reason })
+    // handled=true 表示虽未按原动作流转，但已按规则落盘（如签收失败转待重核），同样要刷新。
+    if (!result.ok && !result.handled) throw new Error(result.message)
+    if (result.ok) infoMessage.value = result.message
+    else errorMessage.value = result.message
+    queueSize.value = offlineQueueSize()
     await reload()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '操作失败'
   }
+}
+
+async function flushQueue() {
+  errorMessage.value = ''
+  try {
+    const result = await flushOfflineQueue()
+    infoMessage.value = `待发队列重试完成：生效 ${result.processed} 笔，重复拦截 ${result.duplicate} 笔，失败保留 ${result.remaining} 笔`
+    queueSize.value = offlineQueueSize()
+    await reload()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '离线重试失败'
+  }
+}
+
+function handleOnline(): void {
+  online.value = true
+  void flushQueue()
+}
+
+function handleOffline(): void {
+  online.value = false
 }
 
 let requestNumber = 0
@@ -185,10 +307,34 @@ async function reload() {
     if (current !== requestNumber) return
     rows.value = payload.items
     total.value = payload.total
+    queueSize.value = offlineQueueSize()
   } catch (error) {
     if (current === requestNumber) errorMessage.value = error instanceof Error ? error.message : '业务列表读取失败'
   }
 }
 
-onMounted(reload)
+// 本标签页写入会触发订阅回调；其它标签页写入经 storage 事件触发，两页数据保持一致。
+const unsubscribe = subscribeStore(() => {
+  void reload()
+})
+window.addEventListener('online', handleOnline)
+window.addEventListener('offline', handleOffline)
+
+onMounted(() => {
+  // 重开页面时若在线，先把遗留的离线队列重放，再加载列表。
+  if (online.value) {
+    void flushOfflineQueue().finally(() => {
+      queueSize.value = offlineQueueSize()
+      void reload()
+    })
+  } else {
+    void reload()
+  }
+})
+
+onUnmounted(() => {
+  unsubscribe()
+  window.removeEventListener('online', handleOnline)
+  window.removeEventListener('offline', handleOffline)
+})
 </script>

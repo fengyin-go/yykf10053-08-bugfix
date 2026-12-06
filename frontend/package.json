@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview",
-    "typecheck": "vue-tsc --noEmit"
+    "typecheck": "vue-tsc --noEmit",
+    "test:integration": "esbuild tests/integration.ts --bundle --platform=node --format=esm --alias:@=./src --outfile=node_modules/.cache/integration.mjs && node node_modules/.cache/integration.mjs"
   },
   "dependencies": {
     "vue": "^3.4.21",
